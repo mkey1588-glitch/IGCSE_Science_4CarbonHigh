@@ -111,17 +111,23 @@ export function computeLiveTelemetry(archetype: LabArchetype, p: Record<string, 
     case 'greenhouse-eco': {
       const d = p.lampDistance ?? 45;
       const wl = p.wavelengthNm ?? 650;
+      const co2 = p.co2Conc ?? 0.04;
       const invSq = 10000 / (d * d);
       // Chlorophyll absorbs strongly near 450nm and 660nm, reflects near 540nm
       const absEff = 1 - 0.72 * Math.exp(-((wl - 540) ** 2) / 1800);
-      const co2Eff = Math.min(1, (p.co2Conc ?? 0.04) / 0.1);
+      const co2Eff = Math.min(1, co2 / 0.1);
       const bubbles = Math.round(Math.min(120, invSq * absEff * co2Eff * 12));
       const no3 = p.nitrateRunoff ?? 35;
       const pondO2 = no3 > 70 ? '2.1 mg/L (HYPOXIC BLOOM!)' : '8.8 mg/L (Healthy)';
+      const isSaturatedOptimal = bubbles >= 120 && co2 + 1e-6 >= 0.1;
       return [
         { label: 'Irradiance (∝ 1/d²)', value: `${invSq.toFixed(1)} klux` },
         { label: 'Chlorophyll Absorption', value: `${Math.round(absEff * 100)}% (${wl} nm)` },
-        { label: 'O2 Evolution Rate', value: `${bubbles} bubbles/min`, status: bubbles > 40 ? 'optimal' : 'neutral' },
+        {
+          label: 'O2 Evolution Rate',
+          value: `${bubbles} bubbles/min`,
+          status: isSaturatedOptimal ? 'optimal' : co2 + 1e-6 < 0.1 ? 'warning' : 'neutral',
+        },
         { label: 'Pond Dissolved O2', value: pondO2, status: no3 > 70 ? 'warning' : 'optimal' },
       ];
     }
@@ -149,6 +155,7 @@ export function computeLiveTelemetry(archetype: LabArchetype, p: Record<string, 
       ];
     }
     case 'atomic-bonding': {
+      const mode = Math.round(p.bondMode ?? 0);
       const z = Math.round(p.atomicNumber ?? 6);
       const shells: number[] = [];
       let rem = z;
@@ -158,10 +165,21 @@ export function computeLiveTelemetry(archetype: LabArchetype, p: Record<string, 
         shells.push(take);
         rem -= take;
       }
-      const massNum = z * 2 + (z === 1 ? 0 : 0) + Math.round(p.neutronOffset ?? 0);
+      const massNum = z * 2 + Math.round(p.neutronOffset ?? 0);
+      const stoichReadout =
+        mode === 2 && z >= 6 && z <= 8
+          ? '24 dm³ CH4 : 48 dm³ O2 → 24 dm³ CO2'
+          : mode === 2
+          ? 'Set Z = 6–8 for C/O Combustion'
+          : 'Switch to Mode 2 (Gas Moles)';
       return [
         { label: 'Electronic Config', value: shells.join(', ') },
         { label: 'Nucleon Number (A)', value: `${massNum} (Z=${z})` },
+        {
+          label: 'Molar Gas Ratio (r.t.p.)',
+          value: stoichReadout,
+          status: mode === 2 && z >= 6 && z <= 8 ? 'optimal' : 'neutral',
+        },
         { label: 'Cracking Conversion', value: (p.crackingTemp ?? 180) >= 550 ? '92% Ethene + Octane' : 'Inactive (<500°C)' },
       ];
     }

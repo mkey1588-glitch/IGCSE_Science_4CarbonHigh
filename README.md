@@ -25,5 +25,11 @@ Open **http://localhost:5188/** in your browser.
    - **Eden Terraces Greenhouse** (*Sunlight to Harvest*): Chlorophyll Red/Blue Wavelengths (`B6/P8`) + Haber Equilibrium (`C6`) + Pond Eutrophication Recovery (`B20/C10`).
    - **Helios Tidal & Solar Microgrid** (*Currents of Change*): LDR Potential Divider (`P10`) + Step-Up Grid Transformer $I^2R$ Savings (`P11`) + Green Hydrogen Fuel Cell (`C4`).
    - **Apex Transit & Observatory Ridge** (*Velocity to Cosmos*): Crumple-Zone Impulse (`P3`) + Hydrocarbon Cracking Polymers (`C11`) + Stellar Supernova Nucleosynthesis & Hubble Redshift (`P14/C8`).
-4. **12 Hands-On 3D Virtual Lab Benches & 3D Concept Constellation (`Tab`)**:
-   - Orbit, zoom, and manipulate apparatus parameters in real time while tracking live physical, chemical, and physiological telemetry.
+4. **12 Hands-On Virtual Lab Benches (3D + 2D Classroom Schematic Fallback) & Concept Constellation (`M`)**:
+   - Orbit, zoom, and manipulate apparatus parameters in real time while tracking live physical, chemical, and physiological telemetry, with automatic 2D schematic fallback when WebGL is unavailable.
+
+## Persistence & Mixed-Build Notes
+
+- Learner progress is stored under `localStorage["synapse-veridian-bay-save-v1"]` using an idempotent `rewardLedger` (`exp:<id>`, `quiz:<id>`, `stage:<id>`, `district:<id>`, `synapse:<id>`) merged on every write and synchronized across same-origin tabs via `storage` events.
+- Pre-Round-1 `v1` saves (which lacked `rewardLedger`) are automatically normalized on read, preserving existing completion flags, `soundMuted` preference, and earned XP without double-counting.
+- **Mixed-build tabs**: If an unpatched pre-Round-1 tab remains open alongside a Round 1 tab, refresh the older tab so all open tabs participate in read-before-write merging (a Round 1 tab will still normalize and merge any legacy `v1` payload it reads before writing).

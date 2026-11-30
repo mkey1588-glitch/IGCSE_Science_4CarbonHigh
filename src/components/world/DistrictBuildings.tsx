@@ -18,12 +18,14 @@ const LAMP_COORDS: [number, number][] = [
 ];
 
 export const DistrictBuildings: React.FC = () => {
+  const viewMode = useGameStore((s) => s.viewMode);
   const completedDistricts = useGameStore((s) => s.completedDistrictQuests);
   const scannerLens = useGameStore((s) => s.scannerLens);
   const timeOfDay = useGameStore((s) => s.timeOfDay);
   const nearbyDistrictId = useGameStore((s) => s.nearbyDistrictId);
   const openDistrictQuest = useGameStore((s) => s.openDistrictQuest);
   const openTopicLab = useGameStore((s) => s.openTopicLab);
+  const isIslandActive = viewMode === 'island';
 
   const windRotor1 = useRef<THREE.Group>(null);
   const windRotor2 = useRef<THREE.Group>(null);
@@ -420,40 +422,43 @@ export const DistrictBuildings: React.FC = () => {
               </mesh>
             </group>
 
-            {/* Floating World-Space District Quest Badge */}
-            <Html position={[0, 3.1, 0]} center zIndexRange={[10, 0]}>
-              <button
-                type="button"
-                onClick={() => handleDistrictClick(quest.districtId, quest.id)}
-                className={`group cursor-pointer select-none whitespace-nowrap rounded-xl border px-2.5 py-1 text-left backdrop-blur-md transition-all duration-200 ${
-                  isNear
-                    ? 'scale-105 border-cyan-300 bg-slate-900/95 shadow-lg shadow-cyan-500/30'
-                    : 'border-white/20 bg-slate-950/80 hover:scale-105 hover:border-cyan-400/70'
-                }`}
-              >
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
-                      isDone ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
-                    }`}
-                  >
-                    {isDone ? '✓' : '!'}
-                  </span>
-                  <div>
-                    <div className="text-[11px] font-bold tracking-wide text-white">{quest.title}</div>
-                    <div className="text-[9px] text-slate-300">
-                      {quest.npcName} {isNear ? '• [F]' : ''}
+            {/* Floating World-Space District Quest Badge (rendered only when exploring island so Title/Modal Tab order stays clean) */}
+            {isIslandActive && (
+              <Html position={[0, 3.1, 0]} center zIndexRange={[10, 0]}>
+                <button
+                  type="button"
+                  onClick={() => handleDistrictClick(quest.districtId, quest.id)}
+                  className={`group cursor-pointer select-none whitespace-nowrap rounded-xl border px-2.5 py-1 text-left backdrop-blur-md transition-all duration-200 ${
+                    isNear
+                      ? 'scale-105 border-cyan-300 bg-slate-900/95 shadow-lg shadow-cyan-500/30'
+                      : 'border-white/20 bg-slate-950/80 hover:scale-105 hover:border-cyan-400/70'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
+                        isDone ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      {isDone ? '✓' : '!'}
+                    </span>
+                    <div>
+                      <div className="text-[11px] font-bold tracking-wide text-white">{quest.title}</div>
+                      <div className="text-[9px] text-slate-300">
+                        {quest.npcName} {isNear ? '• [F]' : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </button>
-            </Html>
+                </button>
+              </Html>
+            )}
           </group>
         );
       })}
 
       {/* Tri-Lens Field Scanner World-Space Everyday Science Annotations */}
-      {scannerLens !== 'off' &&
+      {isIslandActive &&
+        scannerLens !== 'off' &&
         FIELD_HOTSPOTS.filter(
           (hs) => scannerLens === 'synapse' || hs.discipline === scannerLens
         ).map((hs) => {

@@ -206,15 +206,15 @@ export const DISTRICT_QUESTS: DistrictQuest[] = [
       {
         id: 'greenhouse-s1',
         stageNumber: 1,
-        title: 'Chlorophyll Wavelength & Inverse-Square Tuning',
+        title: 'Chlorophyll Wavelength, Inverse-Square & CO2 Tuning',
         discipline: 'biology',
         topicId: 'B6',
         narrativeBrief:
-          'Someone set the greenhouse LEDs to 540 nm green light hung 75 cm away—plants reflect green light! Switch to 660 nm red absorption peak and lower the rig close to the canopy.',
-        realWorldProblem: 'Overcoming light-intensity and wavelength bottlenecks in commercial glasshouse horticulture.',
-        labInstruction: 'Set Lamp Distance to 10-30 cm and Wavelength to 640-680 nm (Red peak).',
+          'Greenhouse LEDs were left on 540 nm green light hung 75 cm away at 0.03% CO2 (only 2 bubbles/min)! Position the rig at 15–30 cm, switch to 640–680 nm red absorption, and enrich CO2 to 0.10–0.20% to hit 120 bubbles/min.',
+        realWorldProblem: 'Overcoming light-intensity, wavelength, and CO2 limiting-factor bottlenecks in commercial glasshouse horticulture.',
+        labInstruction: 'Set Grow-Lamp Distance to 15–30 cm, Photon Wavelength to 640–680 nm, and Greenhouse CO2 Level to 0.10–0.20%.',
         completionInsight:
-          'Photosynthetic O2 evolution triples! Red photons energize chlorophyll electrons for endothermic glucose synthesis.',
+          'Sustained 120 bubbles/min O2 evolution! Red 640–680 nm photons, close 15–30 cm irradiance, and >= 0.10% CO2 enrichment remove all three limiting-factor bottlenecks.',
       },
       {
         id: 'greenhouse-s2',

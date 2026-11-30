@@ -41,11 +41,29 @@ export const PlayerController: React.FC = () => {
   // Keyboard + Pointer Orbit Controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      const isInteractiveControl =
+        target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
       const code = e.code;
+
+      // Preserve standard Enter/Space activation on focused HUD buttons without triggering jump or quest capture
+      if (isInteractiveControl && (code === 'Space' || code === 'Enter')) {
+        return;
+      }
+
       keysRef.current[code] = true;
 
-      if ((code === 'KeyF' || code === 'Enter') && useGameStore.getState().viewMode === 'island') {
+      if (code === 'KeyF' && useGameStore.getState().viewMode === 'island') {
         const nearId = useGameStore.getState().nearbyDistrictId;
         if (nearId) {
           const q = DISTRICT_QUESTS.find((d) => d.districtId === nearId);

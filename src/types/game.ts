@@ -33,10 +33,28 @@ export interface LabParameterSpec {
   description?: string;
 }
 
+export interface ParameterCondition {
+  paramKey: string;
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+}
+
+export interface PracticalObservationPrompt {
+  id: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  wrongSelectionFeedback: string;
+}
+
 export interface ExperimentGoal {
   description: string;
   /** Human-readable target hint */
   hint: string;
+  /** Explicit multi-parameter bounds used by mission display, telemetry, lab verification, and quest gates */
+  conditions?: ParameterCondition[];
   /** Evaluates current lab parameters/metrics to check if the hands-on experiment goal is achieved */
   targetCheck: {
     paramKey: string;
@@ -45,7 +63,20 @@ export interface ExperimentGoal {
     secondaryKey?: string;
     secondaryMin?: number;
     secondaryMax?: number;
+    tertiaryKey?: string;
+    tertiaryMin?: number;
+    tertiaryMax?: number;
   };
+  /** Optional minimum numeric readout threshold ensuring telemetry and verification never diverge */
+  readoutCheck?: {
+    telemetryLabel: string;
+    minNumericValue: number;
+    unit?: string;
+  };
+  /** Require user apparatus change away from untouched preset / reset state */
+  requireManipulation?: boolean;
+  /** Optional prediction-and-observation check required before practical credit is awarded */
+  observationPrompt?: PracticalObservationPrompt;
   successObservation: string;
 }
 
