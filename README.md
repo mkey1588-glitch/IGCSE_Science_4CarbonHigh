@@ -30,6 +30,7 @@ Open **http://localhost:5188/** in your browser.
 
 ## Persistence & Mixed-Build Notes
 
-- Learner progress is stored under `localStorage["synapse-veridian-bay-save-v1"]` using an idempotent `rewardLedger` (`exp:<id>`, `quiz:<id>`, `stage:<id>`, `district:<id>`, `synapse:<id>`) merged on every write and synchronized across same-origin tabs via `storage` events.
-- Pre-Round-1 `v1` saves (which lacked `rewardLedger`) are automatically normalized on read, preserving existing completion flags, `soundMuted` preference, and earned XP without double-counting.
-- **Mixed-build tabs**: If an unpatched pre-Round-1 tab remains open alongside a Round 1 tab, refresh the older tab so all open tabs participate in read-before-write merging (a Round 1 tab will still normalize and merge any legacy `v1` payload it reads before writing).
+- Learner progress is stored as **independent per-identity operation records** (`localStorage["synapse-veridian-op:<identity>"]` for `exp:<id>`, `quiz:<id>`, `stage:<id>`, `district:<id>`, `synapse:<id>`, `pref:soundMuted`, and `meta:reset`) alongside a compatible rollup snapshot (`localStorage["synapse-veridian-bay-save-v1"]`).
+- Because each confirmed practical, quiz, stage, district, and preference writes to its own independent key and `readDurableFromStorage` deterministically replays all operation records at the active `resetEpoch`, overlapping/interleaved commits across tabs or store instances never overwrite an unrelated confirmed reward on cold reload.
+- Pre-Round-1 `v1` saves (which lacked `rewardLedger`) are automatically normalized and backfilled into per-identity operation records on read/write. Even if an older unpatched `v1` tab remains open during upgrade and overwrites `synapse-veridian-bay-save-v1`, cold reload replays both the `v1` snapshot and all `synapse-veridian-op:*` records without losing rewards or duplicating XP.
+- When storage writes fail or are unavailable, pending operations accumulate safely in memory with a `Save Pending` badge and `Retry Save` / `Export Backup JSON` alert banner. Explicit profile resets advance `resetEpoch` while preserving user audio preferences.

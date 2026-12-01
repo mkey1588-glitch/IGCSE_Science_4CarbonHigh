@@ -81,6 +81,7 @@ export const VirtualLabModal: React.FC = () => {
   const activeStageIndex = useGameStore((s) => s.activeStageIndex);
   const completedExperiments = useGameStore((s) => s.completedTopicExperiments);
   const masteredTopics = useGameStore((s) => s.masteredTopics);
+  const pendingOperationKeys = useGameStore((s) => s.pendingOperationKeys);
 
   const setViewMode = useGameStore((s) => s.setViewMode);
   const openTopicLab = useGameStore((s) => s.openTopicLab);
@@ -142,6 +143,7 @@ export const VirtualLabModal: React.FC = () => {
 
   const { isComplete: isGoalMet, telemetry } = evaluation;
   const expDone = completedExperiments.includes(topic.id);
+  const expPending = pendingOperationKeys.includes(`synapse-veridian-op:exp:${topic.id}`);
   const quizDone = masteredTopics.includes(topic.id);
 
   const handleBack = () => {
@@ -179,10 +181,13 @@ export const VirtualLabModal: React.FC = () => {
     if (currentQuestStage) {
       completeQuestStage(currentQuestStage.id, activeStageIndex + 1);
     }
+    const stillPending = useGameStore.getState().hasUnsavedChanges;
     setAttemptFeedback(
-      newlyAwarded
-        ? 'Verified practical record saved (+75 XP).'
-        : 'Practical record already verified—no duplicate XP awarded.'
+      !newlyAwarded
+        ? 'Practical record already verified—no duplicate XP awarded.'
+        : stillPending
+        ? 'Practical verified in memory (+75 XP), pending save to browser storage—use Retry Save when storage is available.'
+        : 'Verified practical record saved (+75 XP).'
     );
   };
 
@@ -240,7 +245,14 @@ export const VirtualLabModal: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {expDone ? (
+          {expDone && expPending ? (
+            <span
+              data-testid="lab-pending-badge"
+              className="flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200"
+            >
+              Save Pending (75 XP in memory)
+            </span>
+          ) : expDone ? (
             <span
               data-testid="lab-verified-badge"
               className="flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300"

@@ -8,6 +8,7 @@ import { VirtualLabModal } from './components/labs/VirtualLabModal';
 import { ConstellationModal } from './components/constellation/ConstellationModal';
 import { SyllabusCodexModal } from './components/codex/SyllabusCodexModal';
 import { StorageStatusBanner } from './components/ui/StorageStatusBanner';
+import { TransactionBarrierDebugPanel } from './components/ui/TransactionBarrierDebugPanel';
 import { useFocusRestore } from './hooks/useFocusManagement';
 import { useGameStore } from './store/gameStore';
 
@@ -75,6 +76,7 @@ export const App: React.FC = () => {
     <main className="relative h-screen w-screen overflow-hidden bg-slate-950 select-none">
       {/* Storage Write Failure Recovery Alert */}
       <StorageStatusBanner />
+      <TransactionBarrierDebugPanel />
 
       {/* Persistent 3D Veridian Bay World (with automatic Classroom 2D Fallback if WebGL fails) */}
       <IslandCanvas />

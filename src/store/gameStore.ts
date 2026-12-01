@@ -8,13 +8,18 @@ import {
   type PracticalEvaluationResult,
 } from '../utils/assessment';
 import {
+  applyOpRecordToData,
+  commitDurableOperations,
   createEmptyDurableData,
   mergeDurableData,
+  META_RESET_OP_KEY,
+  opKeyForReward,
+  PREF_SOUND_OP_KEY,
   readDurableFromStorage,
   REWARD_XP,
   SAVE_STORAGE_KEY,
   serializeDurableEnvelope,
-  sumRewardLedger,
+  type DurableOpRecord,
   type DurableProgressData,
   type StorageLike,
   type StorageWriteError,
@@ -27,7 +32,11 @@ export interface ToastNotification {
   category: 'xp' | 'synapse' | 'quest' | 'mastery' | 'warning';
 }
 
-export type OverlayReturnSource = 'title' | 'island' | 'codex' | 'lab' | 'quest';
+export interface HeldTransactionBarrier {
+  capturedRollupRaw: string | null;
+  capturedAt: number;
+  queuedKeys: string[];
+}
 
 export interface GameState {
   viewMode: GameViewMode;
@@ -40,12 +49,11 @@ export interface GameState {
   codexEnteredFrom: 'island' | 'title';
   codexSearch: string;
   codexDisciplineTab: 'all' | 'biology' | 'chemistry' | 'physics';
-  /** Maps destination return view -> data-focus-id of launching control */
   returnFocusTargets: Partial<Record<GameViewMode, string>>;
   pendingFocusId: string | null;
 
   scannerLens: ScannerLens;
-  timeOfDay: number; // 0..24 hours
+  timeOfDay: number;
   nearbyDistrictId: DistrictId | null;
   nearbyHotspotId: string | null;
   teleportTarget: [number, number, number] | null;
@@ -63,14 +71,18 @@ export interface GameState {
   soundMutedUpdatedAt: number;
   resetEpoch: number;
 
-  // Storage health & recovery
+  // Storage health, pending operations & QA transaction barrier
   hasUnsavedChanges: boolean;
+  pendingOperationKeys: string[];
   storageError: StorageWriteError | null;
+  debugHoldWrites: boolean;
+  debugSimulateStorageFailure: boolean;
+  heldBarrier: HeldTransactionBarrier | null;
 
   // Ephemeral UI feedback
   toasts: ToastNotification[];
 
-  // Actions
+  // Navigation & World Actions
   startGame: (launcherFocusId?: string) => void;
   setViewMode: (mode: GameViewMode, restoreFocus?: boolean) => void;
   openCodex: (source: 'island' | 'title', launcherFocusId?: string) => void;
@@ -100,27 +112,32 @@ export interface GameState {
   clearTeleport: () => void;
   toggleCameraFirstPerson: () => void;
 
+  // Durable Scoring & Preference Mutations
   completeExperiment: (topicId: string) => boolean;
   verifyAndCompleteExperiment: (options: {
     topicId: string;
     params: Record<string, number>;
     selectedObservationIndex?: number | null;
-  }) => { awarded: boolean; evaluation: PracticalEvaluationResult };
+  }) => { awarded: boolean; persisted: boolean; evaluation: PracticalEvaluationResult };
   completeMasteryQuiz: (topicId: string) => boolean;
   completeQuestStage: (stageId: string, nextStageIdx: number) => boolean;
   completeDistrictQuest: (districtId: DistrictId, xpBonus: number, unlockedSynapseIds: string[]) => boolean;
   discoverSynapseLink: (linkId: string, bridgeTitle?: string) => boolean;
   toggleMute: () => void;
 
+  // Persistence Recovery & Observable Barrier Controls
   retrySave: () => boolean;
   exportSaveJson: () => string;
   syncFromStorage: () => void;
+  setDebugHoldWrites: (hold: boolean) => void;
+  releaseHeldWrites: () => boolean;
+  setDebugSimulateStorageFailure: (fail: boolean) => void;
+
   pushToast: (toast: Omit<ToastNotification, 'id'>) => void;
   dismissToast: (id: string) => void;
   resetProgress: () => void;
 }
 
-// Mutable 60fps ref shared between player controller, ocean/lighting, and minimap without React re-renders
 export const playerTransformRef = {
   position: [0, 2.2, 18] as [number, number, number],
   rotationY: Math.PI,
@@ -148,6 +165,7 @@ function extractDurableSlice(s: GameState): DurableProgressData {
     rewardLedger: s.rewardLedger,
     soundMutedUpdatedAt: s.soundMutedUpdatedAt,
     resetEpoch: s.resetEpoch,
+    schemaVersion: 2,
   };
 }
 
@@ -165,12 +183,10 @@ export interface CreateGameStoreOptions {
   attachWindowListeners?: boolean;
 }
 
-/**
- * Factory creating a durable Zustand game store instance.
- * Exported so automated tests can instantiate two independent real store instances sharing storage.
- */
 export function createGameStore(options?: CreateGameStoreOptions) {
-  const getStorage = (): StorageLike | null => {
+  const pendingOps = new Map<string, DurableOpRecord>();
+
+  const getRawStorage = (): StorageLike | null => {
     if (options && 'storage' in options) {
       return options.storage ?? null;
     }
@@ -181,7 +197,7 @@ export function createGameStore(options?: CreateGameStoreOptions) {
   let initialStorageError: StorageWriteError | null = null;
 
   try {
-    const loaded = readDurableFromStorage(getStorage());
+    const loaded = readDurableFromStorage(getRawStorage());
     if (loaded) {
       initialDurable = loaded;
       soundEngine.setMuted(loaded.soundMuted);
@@ -192,54 +208,105 @@ export function createGameStore(options?: CreateGameStoreOptions) {
         'Saved progress could not be read from browser storage. Changes in this tab are kept in memory until storage is available.',
       detail: err instanceof Error ? err.message : String(err),
       failedCount: 1,
+      pendingCount: 0,
       lastFailedAt: Date.now(),
     };
   }
 
   const store = create<GameState>()((set, get) => {
-    const commitDurable = (nextSlice: DurableProgressData): boolean => {
-      const storage = getStorage();
-      if (!storage) {
-        set((prev) => ({
-          ...nextSlice,
-          hasUnsavedChanges: true,
-          storageError: {
-            message:
-              'Browser storage is unavailable (private/kiosk restrictions). Keep this tab open and retry or export your backup JSON.',
-            detail: 'localStorage unavailable',
-            failedCount: (prev.storageError?.failedCount ?? 0) + 1,
-            lastFailedAt: Date.now(),
+    const getEffectiveStorage = (): StorageLike | null => {
+      const base = getRawStorage();
+      if (!base) return null;
+      if (get().debugSimulateStorageFailure) {
+        return {
+          getItem: (k: string) => base.getItem(k),
+          setItem: () => {
+            throw new Error('SimulatedError: storage writes blocked for verification');
           },
-        }));
+        };
+      }
+      return base;
+    };
+
+    const enqueueAndFlush = (opKey: string, opRecord: DurableOpRecord): boolean => {
+      const currentState = get();
+
+      // On reset, discard superseded reward ops from earlier epochs while keeping sound preference ops
+      if (opRecord.type === 'meta-reset') {
+        for (const [k, existing] of Array.from(pendingOps.entries())) {
+          if (existing.type === 'reward' && existing.epoch < opRecord.epoch) {
+            pendingOps.delete(k);
+          }
+        }
+      }
+
+      pendingOps.set(opKey, opRecord);
+      const optimisticSlice = applyOpRecordToData(extractDurableSlice(currentState), opRecord);
+      soundEngine.setMuted(optimisticSlice.soundMuted);
+
+      // Observable QA transaction barrier mode: capture old storage value now and hold write until released
+      if (currentState.debugHoldWrites) {
+        const rawStore = getEffectiveStorage();
+        let capturedRaw: string | null = null;
+        try {
+          capturedRaw =
+            currentState.heldBarrier !== null
+              ? currentState.heldBarrier.capturedRollupRaw
+              : rawStore?.getItem(SAVE_STORAGE_KEY) ?? null;
+        } catch {
+          capturedRaw = null;
+        }
+        set({
+          ...optimisticSlice,
+          hasUnsavedChanges: true,
+          pendingOperationKeys: Array.from(pendingOps.keys()),
+          heldBarrier: {
+            capturedRollupRaw: capturedRaw,
+            capturedAt: currentState.heldBarrier?.capturedAt ?? Date.now(),
+            queuedKeys: Array.from(pendingOps.keys()),
+          },
+        });
         return false;
       }
 
-      try {
-        const latestOnDisk = readDurableFromStorage(storage);
-        const merged = latestOnDisk ? mergeDurableData(latestOnDisk, nextSlice) : nextSlice;
-        storage.setItem(SAVE_STORAGE_KEY, serializeDurableEnvelope(merged));
-        soundEngine.setMuted(merged.soundMuted);
+      const result = commitDurableOperations(
+        getEffectiveStorage(),
+        pendingOps,
+        optimisticSlice
+      );
+
+      pendingOps.clear();
+      for (const [k, v] of result.remainingPending.entries()) {
+        pendingOps.set(k, v);
+      }
+
+      soundEngine.setMuted(result.data.soundMuted);
+
+      if (result.persisted) {
         set({
-          ...merged,
+          ...result.data,
           hasUnsavedChanges: false,
+          pendingOperationKeys: [],
           storageError: null,
+          heldBarrier: null,
         });
         return true;
-      } catch (err) {
-        soundEngine.setMuted(nextSlice.soundMuted);
-        set((prev) => ({
-          ...nextSlice,
-          hasUnsavedChanges: true,
-          storageError: {
-            message:
-              'Failed to save progress to browser storage. Your earned XP and lab completions are held safely in memory—free storage or re-enable access and click Retry Save.',
-            detail: err instanceof Error ? err.message : String(err),
-            failedCount: (prev.storageError?.failedCount ?? 0) + 1,
-            lastFailedAt: Date.now(),
-          },
-        }));
-        return false;
       }
+
+      set((prev) => ({
+        ...result.data,
+        hasUnsavedChanges: true,
+        pendingOperationKeys: Array.from(pendingOps.keys()),
+        storageError: {
+          message:
+            'Failed to save progress to browser storage. Your pending XP and lab completions are held in memory—free storage or re-enable access and click Retry Save.',
+          detail: result.errorDetail ?? 'Storage write error',
+          failedCount: (prev.storageError?.failedCount ?? 0) + 1,
+          pendingCount: pendingOps.size,
+          lastFailedAt: Date.now(),
+        },
+      }));
+      return false;
     };
 
     return {
@@ -265,7 +332,11 @@ export function createGameStore(options?: CreateGameStoreOptions) {
 
       ...initialDurable,
       hasUnsavedChanges: false,
+      pendingOperationKeys: [],
       storageError: initialStorageError,
+      debugHoldWrites: false,
+      debugSimulateStorageFailure: false,
+      heldBarrier: null,
       toasts: [],
 
       startGame: (launcherFocusId) => {
@@ -447,19 +518,28 @@ export function createGameStore(options?: CreateGameStoreOptions) {
           return false;
         }
         soundEngine.playSuccessChord();
-        const nextLedger = { ...state.rewardLedger, [rewardId]: REWARD_XP.experiment };
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(state),
-          completedTopicExperiments: [...state.completedTopicExperiments, topicId],
-          rewardLedger: nextLedger,
-          xp: sumRewardLedger(nextLedger),
-        };
-        commitDurable(nextSlice);
-        get().pushToast({
-          title: `Practical Experiment Verified (${topicId})`,
-          subtitle: `+${REWARD_XP.experiment} XP • Hands-on lab objective recorded!`,
-          category: 'xp',
+        const persisted = enqueueAndFlush(opKeyForReward(rewardId), {
+          type: 'reward',
+          rewardId,
+          kind: 'exp',
+          targetId: topicId,
+          xp: REWARD_XP.experiment,
+          epoch: state.resetEpoch,
+          committedAt: Date.now(),
         });
+        get().pushToast(
+          persisted
+            ? {
+                title: `Practical Experiment Verified (${topicId})`,
+                subtitle: `+${REWARD_XP.experiment} XP • Hands-on lab objective recorded!`,
+                category: 'xp',
+              }
+            : {
+                title: `Practical Verified — Save Pending (${topicId})`,
+                subtitle: `+${REWARD_XP.experiment} XP held in memory • Retry Save when storage is ready.`,
+                category: 'warning',
+              }
+        );
         return true;
       },
 
@@ -469,6 +549,7 @@ export function createGameStore(options?: CreateGameStoreOptions) {
           soundEngine.playError();
           return {
             awarded: false,
+            persisted: false,
             evaluation: {
               apparatusMet: false,
               readoutMet: false,
@@ -487,10 +568,11 @@ export function createGameStore(options?: CreateGameStoreOptions) {
         });
         if (!evaluation.isComplete) {
           soundEngine.playError();
-          return { awarded: false, evaluation };
+          return { awarded: false, persisted: false, evaluation };
         }
         const awarded = get().completeExperiment(topicId);
-        return { awarded, evaluation };
+        const persisted = !get().hasUnsavedChanges;
+        return { awarded, persisted, evaluation };
       },
 
       completeMasteryQuiz: (topicId) => {
@@ -508,19 +590,29 @@ export function createGameStore(options?: CreateGameStoreOptions) {
               toastSubtitle: `+${REWARD_XP.quiz} XP • Scenario check recorded.`,
             };
 
-        const nextLedger = { ...state.rewardLedger, [rewardId]: REWARD_XP.quiz };
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(state),
-          masteredTopics: [...state.masteredTopics, topicId],
-          rewardLedger: nextLedger,
-          xp: sumRewardLedger(nextLedger),
-        };
-        commitDurable(nextSlice);
-        get().pushToast({
-          title: meta.toastTitle,
-          subtitle: meta.toastSubtitle,
-          category: 'mastery',
+        const persisted = enqueueAndFlush(opKeyForReward(rewardId), {
+          type: 'reward',
+          rewardId,
+          kind: 'quiz',
+          targetId: topicId,
+          xp: REWARD_XP.quiz,
+          epoch: state.resetEpoch,
+          committedAt: Date.now(),
         });
+
+        get().pushToast(
+          persisted
+            ? {
+                title: meta.toastTitle,
+                subtitle: meta.toastSubtitle,
+                category: 'mastery',
+              }
+            : {
+                title: `${meta.toastTitle} (Save Pending)`,
+                subtitle: `+${REWARD_XP.quiz} XP held in memory • Retry Save when storage is ready.`,
+                category: 'warning',
+              }
+        );
         return true;
       },
 
@@ -535,19 +627,29 @@ export function createGameStore(options?: CreateGameStoreOptions) {
         set({ activeStageIndex: nextStageIdx });
         if (already) return false;
 
-        const nextLedger = { ...state.rewardLedger, [rewardId]: REWARD_XP.questStage };
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(get()),
-          completedQuestStages: [...state.completedQuestStages, stageId],
-          rewardLedger: nextLedger,
-          xp: sumRewardLedger(nextLedger),
-        };
-        commitDurable(nextSlice);
-        get().pushToast({
-          title: 'Quest Stage Stabilized!',
-          subtitle: `+${REWARD_XP.questStage} XP • Cross-discipline telemetry fed to next stage.`,
-          category: 'quest',
+        const persisted = enqueueAndFlush(opKeyForReward(rewardId), {
+          type: 'reward',
+          rewardId,
+          kind: 'stage',
+          targetId: stageId,
+          xp: REWARD_XP.questStage,
+          epoch: state.resetEpoch,
+          committedAt: Date.now(),
         });
+
+        get().pushToast(
+          persisted
+            ? {
+                title: 'Quest Stage Stabilized!',
+                subtitle: `+${REWARD_XP.questStage} XP • Cross-discipline telemetry fed to next stage.`,
+                category: 'quest',
+              }
+            : {
+                title: 'Quest Stage Stabilized (Save Pending)',
+                subtitle: `+${REWARD_XP.questStage} XP held in memory • Retry Save when storage is ready.`,
+                category: 'warning',
+              }
+        );
         return true;
       },
 
@@ -559,38 +661,32 @@ export function createGameStore(options?: CreateGameStoreOptions) {
           state.rewardLedger[rewardId] !== undefined;
         soundEngine.playSynapseLink();
 
-        const mergedLinks = Array.from(
-          new Set([...state.discoveredSynapseLinks, ...unlockedSynapseIds])
-        );
+        if (already) return false;
 
-        if (already) {
-          const nextSlice: DurableProgressData = {
-            ...extractDurableSlice(state),
-            discoveredSynapseLinks: mergedLinks,
-          };
-          commitDurable(nextSlice);
-          return false;
-        }
-
-        const nextLedger = { ...state.rewardLedger, [rewardId]: xpBonus };
-        for (const lid of unlockedSynapseIds) {
-          if (nextLedger[`synapse:${lid}`] === undefined) {
-            nextLedger[`synapse:${lid}`] = 0;
-          }
-        }
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(state),
-          completedDistrictQuests: [...state.completedDistrictQuests, districtId],
-          discoveredSynapseLinks: mergedLinks,
-          rewardLedger: nextLedger,
-          xp: sumRewardLedger(nextLedger),
-        };
-        commitDurable(nextSlice);
-        get().pushToast({
-          title: `District Restored: ${districtId.toUpperCase()}!`,
-          subtitle: `+${xpBonus} XP • Synapse Cascade woven across Bio, Chem & Physics!`,
-          category: 'synapse',
+        const persisted = enqueueAndFlush(opKeyForReward(rewardId), {
+          type: 'reward',
+          rewardId,
+          kind: 'district',
+          targetId: districtId,
+          xp: xpBonus,
+          epoch: state.resetEpoch,
+          extraSynapseIds: unlockedSynapseIds,
+          committedAt: Date.now(),
         });
+
+        get().pushToast(
+          persisted
+            ? {
+                title: `District Restored: ${districtId.toUpperCase()}!`,
+                subtitle: `+${xpBonus} XP • Synapse Cascade woven across Bio, Chem & Physics!`,
+                category: 'synapse',
+              }
+            : {
+                title: `District Restored (Save Pending): ${districtId.toUpperCase()}`,
+                subtitle: `+${xpBonus} XP held in memory • Retry Save when storage is ready.`,
+                category: 'warning',
+              }
+        );
         return true;
       },
 
@@ -598,54 +694,98 @@ export function createGameStore(options?: CreateGameStoreOptions) {
         const state = get();
         const rewardId = `synapse:${linkId}`;
         if (
-          state.discoveredSynapseLinks.includes(linkId) &&
+          state.discoveredSynapseLinks.includes(linkId) ||
           state.rewardLedger[rewardId] !== undefined
         ) {
           return false;
         }
-        if (state.discoveredSynapseLinks.includes(linkId)) {
-          return false;
-        }
         soundEngine.playSynapseLink();
-        const nextLedger = { ...state.rewardLedger, [rewardId]: REWARD_XP.synapseLink };
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(state),
-          discoveredSynapseLinks: [...state.discoveredSynapseLinks, linkId],
-          rewardLedger: nextLedger,
-          xp: sumRewardLedger(nextLedger),
-        };
-        commitDurable(nextSlice);
-        get().pushToast({
-          title: 'Synapse Link Discovered!',
-          subtitle: `${bridgeTitle ?? linkId} (+${REWARD_XP.synapseLink} XP)`,
-          category: 'synapse',
+        const persisted = enqueueAndFlush(opKeyForReward(rewardId), {
+          type: 'reward',
+          rewardId,
+          kind: 'synapse',
+          targetId: linkId,
+          xp: REWARD_XP.synapseLink,
+          epoch: state.resetEpoch,
+          committedAt: Date.now(),
         });
+        get().pushToast(
+          persisted
+            ? {
+                title: 'Synapse Link Discovered!',
+                subtitle: `${bridgeTitle ?? linkId} (+${REWARD_XP.synapseLink} XP)`,
+                category: 'synapse',
+              }
+            : {
+                title: 'Synapse Link Discovered (Save Pending)',
+                subtitle: `${bridgeTitle ?? linkId} (+${REWARD_XP.synapseLink} XP held in memory)`,
+                category: 'warning',
+              }
+        );
         return true;
       },
 
       toggleMute: () => {
         const state = get();
         const nextMuted = !state.soundMuted;
-        const now = Date.now();
-        const nextSlice: DurableProgressData = {
-          ...extractDurableSlice(state),
+        const updatedAt = Math.max(Date.now(), state.soundMutedUpdatedAt + 1);
+        enqueueAndFlush(PREF_SOUND_OP_KEY, {
+          type: 'pref-sound',
           soundMuted: nextMuted,
-          soundMutedUpdatedAt: Math.max(now, state.soundMutedUpdatedAt + 1),
-        };
-        commitDurable(nextSlice);
+          updatedAt,
+        });
       },
 
       retrySave: () => {
         const state = get();
-        const ok = commitDurable(extractDurableSlice(state));
-        if (ok) {
-          get().pushToast({
-            title: 'Progress Saved to Browser Storage',
-            subtitle: 'All pending XP, lab completions, and preferences are now persisted.',
-            category: 'xp',
-          });
+        const result = commitDurableOperations(
+          getEffectiveStorage(),
+          pendingOps,
+          extractDurableSlice(state),
+          state.heldBarrier?.capturedRollupRaw
+        );
+
+        pendingOps.clear();
+        for (const [k, v] of result.remainingPending.entries()) {
+          pendingOps.set(k, v);
         }
-        return ok;
+
+        soundEngine.setMuted(result.data.soundMuted);
+
+        if (result.persisted) {
+          const hadPending = state.hasUnsavedChanges || state.storageError !== null;
+          set({
+            ...result.data,
+            hasUnsavedChanges: false,
+            pendingOperationKeys: [],
+            storageError: null,
+            heldBarrier: null,
+            debugHoldWrites: false,
+          });
+          if (hadPending) {
+            get().pushToast({
+              title: 'Progress Saved to Browser Storage',
+              subtitle: 'All pending XP, lab completions, and preferences are now persisted.',
+              category: 'xp',
+            });
+          }
+          return true;
+        }
+
+        set((prev) => ({
+          ...result.data,
+          hasUnsavedChanges: true,
+          pendingOperationKeys: Array.from(pendingOps.keys()),
+          storageError: {
+            message:
+              'Failed to save progress to browser storage. Your pending XP and lab completions remain safely in memory.',
+            detail: result.errorDetail ?? 'Storage write error',
+            failedCount: (prev.storageError?.failedCount ?? 0) + 1,
+            pendingCount: pendingOps.size,
+            lastFailedAt: Date.now(),
+          },
+        }));
+        return false;
       },
 
       exportSaveJson: () => {
@@ -654,15 +794,30 @@ export function createGameStore(options?: CreateGameStoreOptions) {
 
       syncFromStorage: () => {
         try {
-          const disk = readDurableFromStorage(getStorage());
+          const disk = readDurableFromStorage(getRawStorage());
           if (!disk) return;
-          const current = extractDurableSlice(get());
-          const merged = mergeDurableData(disk, current);
+          let merged = mergeDurableData(disk, extractDurableSlice(get()));
+          for (const op of pendingOps.values()) {
+            merged = applyOpRecordToData(merged, op);
+          }
           soundEngine.setMuted(merged.soundMuted);
           set({ ...merged });
         } catch {
           // Ignore transient cross-tab read error; local state remains intact
         }
+      },
+
+      setDebugHoldWrites: (hold) => {
+        set({ debugHoldWrites: hold });
+      },
+
+      releaseHeldWrites: () => {
+        set({ debugHoldWrites: false });
+        return get().retrySave();
+      },
+
+      setDebugSimulateStorageFailure: (fail) => {
+        set({ debugSimulateStorageFailure: fail });
       },
 
       pushToast: (toast) => {
@@ -679,11 +834,19 @@ export function createGameStore(options?: CreateGameStoreOptions) {
 
       resetProgress: () => {
         const state = get();
-        const fresh = createEmptyDurableData(state.resetEpoch + 1);
-        fresh.soundMuted = state.soundMuted;
-        fresh.soundMutedUpdatedAt = state.soundMutedUpdatedAt;
+        let diskEpoch = 0;
+        try {
+          diskEpoch = readDurableFromStorage(getRawStorage())?.resetEpoch ?? 0;
+        } catch {
+          diskEpoch = 0;
+        }
+        const nextEpoch = Math.max(state.resetEpoch, diskEpoch) + 1;
         set({ activeStageIndex: 0 });
-        commitDurable(fresh);
+        enqueueAndFlush(META_RESET_OP_KEY, {
+          type: 'meta-reset',
+          epoch: nextEpoch,
+          updatedAt: Date.now(),
+        });
       },
     };
   });
@@ -694,7 +857,13 @@ export function createGameStore(options?: CreateGameStoreOptions) {
 
   if (shouldAttach && typeof window !== 'undefined') {
     window.addEventListener('storage', (e: StorageEvent) => {
-      if (e.key === SAVE_STORAGE_KEY) {
+      if (
+        !e.key ||
+        e.key === SAVE_STORAGE_KEY ||
+        e.key.startsWith('synapse-veridian-op:')
+      ) {
+        // Do not auto-sync over an active debug transaction barrier hold before release
+        if (store.getState().heldBarrier) return;
         store.getState().syncFromStorage();
       }
     });
