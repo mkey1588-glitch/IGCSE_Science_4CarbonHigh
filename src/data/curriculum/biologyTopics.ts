@@ -276,10 +276,31 @@ export const BIOLOGY_TOPICS: CurriculumTopic[] = [
     animationSummary: 'Move the 3D LED grow-bar over lush plants, tune photon wavelength (400-700 nm) and CO2 injection, and count rising O2 bubbles in real time.',
     labPreset: { lampDistance: 75, co2Conc: 0.03, wavelengthNm: 540, nitrateRunoff: 35 },
     experimentGoal: {
-      description: 'Break through the photosynthesis bottleneck: bring the LED rig close (15-30 cm), enrich CO2 (>= 0.10%), and switch off green light to red absorption (640-680 nm)!',
-      hint: 'Set Lamp Distance to 15-30 cm and Wavelength to 640-680 nm (Red peak; also raise CO2 if desired).',
-      targetCheck: { paramKey: 'lampDistance', min: 10, max: 30, secondaryKey: 'wavelengthNm', secondaryMin: 640, secondaryMax: 680 },
-      successObservation: 'Rapid O2 bubble stream! Red 660 nm photons are strongly absorbed by chlorophyll (unlike reflected 540 nm green light), while inverse-square proximity maximizes intensity.',
+      description: 'Break through all three photosynthesis bottlenecks: position the LED rig at 15–30 cm, set red absorption wavelength (640–680 nm), and enrich CO2 to 0.10–0.20% to reach the 120 bubbles/min plateau!',
+      hint: 'Set Grow-Lamp Distance to 15–30 cm, Photon Wavelength to 640–680 nm, and Greenhouse CO2 Level to at least 0.10% (0.10–0.20%).',
+      conditions: [
+        { paramKey: 'lampDistance', label: 'Grow-Lamp Distance', unit: 'cm', min: 15, max: 30 },
+        { paramKey: 'wavelengthNm', label: 'Photon Wavelength', unit: 'nm', min: 640, max: 680 },
+        { paramKey: 'co2Conc', label: 'Greenhouse CO2 Level', unit: '%', min: 0.1, max: 0.2 },
+      ],
+      targetCheck: {
+        paramKey: 'lampDistance',
+        min: 15,
+        max: 30,
+        secondaryKey: 'wavelengthNm',
+        secondaryMin: 640,
+        secondaryMax: 680,
+        tertiaryKey: 'co2Conc',
+        tertiaryMin: 0.1,
+        tertiaryMax: 0.2,
+      },
+      readoutCheck: {
+        telemetryLabel: 'O2 Evolution Rate',
+        minNumericValue: 120,
+        unit: 'bubbles/min',
+      },
+      requireManipulation: true,
+      successObservation: 'Sustained 120 bubbles/min O2 evolution! Red 640–680 nm photons, close 15–30 cm inverse-square irradiance, and >= 0.10% CO2 enrichment remove all three limiting-factor bottlenecks.',
     },
     masteryQuestions: [
       {

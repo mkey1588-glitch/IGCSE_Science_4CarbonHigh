@@ -130,12 +130,28 @@ export const CHEMISTRY_TOPICS: CurriculumTopic[] = [
     labArchetype: 'atomic-bonding',
     labTitle: '3D Molar Gas Volume & Stoichiometric Ratio Visualizer',
     animationSummary: 'Visualize Avogadro-scaled gas molar volumes (24 dm³ per mole at r.t.p.) and limiting-reactant molecule pairing in 3D.',
-    labPreset: { atomicNumber: 6, neutronOffset: 0, bondMode: 2, crackingTemp: 25 },
+    labPreset: { atomicNumber: 6, neutronOffset: 0, bondMode: 0, crackingTemp: 25 },
     experimentGoal: {
-      description: 'Enter Stoichiometry & Gas Mole Mode (Bond Mode 2) and select Carbon/Oxygen stoichiometry (Atomic Selector 6-8) to balance complete combustion ratios!',
-      hint: 'Set Bond Mode to 2 and Atomic Selector between 6 and 8.',
+      description: 'Switch from Atomic Preview (Mode 0) into Stoichiometry & Gas Moles (Mode 2) with Carbon/Oxygen feed (Z = 6–8), then verify the measured molar gas ratio at r.t.p. (24 dm³/mol)!',
+      hint: 'Change Mode from 0 to 2, keep Atomic / Chain Number Z between 6 and 8, inspect the Molar Gas Ratio readout, and select the matching observation.',
+      conditions: [
+        { paramKey: 'bondMode', label: 'Mode', unit: 'mode', min: 2, max: 2 },
+        { paramKey: 'atomicNumber', label: 'Atomic / Chain Number (Z)', unit: 'Z', min: 6, max: 8 },
+      ],
       targetCheck: { paramKey: 'bondMode', min: 2, max: 2, secondaryKey: 'atomicNumber', secondaryMin: 6, secondaryMax: 8 },
-      successObservation: '1 mole of CH4 reacts with 2 moles of O2 to yield 1 mole of CO2 (24 dm³ at r.t.p.) and 2 moles of H2O with exact atom conservation!',
+      requireManipulation: true,
+      observationPrompt: {
+        id: 'c3-molar-gas-obs',
+        prompt: 'Prediction & Observation (CH4 + 2O2 -> CO2 + 2H2O at r.t.p., 24 dm³/mol): Based on the apparatus gas chambers for 1 mol CH4 (24 dm³), which O2 requirement and CO2 yield is established?',
+        options: [
+          '24 dm³ O2 required -> 48 dm³ CO2 produced (1 : 2 gas ratio)',
+          '48 dm³ O2 required -> 24 dm³ CO2 produced (2 mol O2 : 1 mol CO2 at 24 dm³/mol)',
+          '72 dm³ O2 required -> 72 dm³ CO2 produced (equal reactant and product gas volumes)',
+        ],
+        correctIndex: 1,
+        wrongSelectionFeedback: 'Observation mismatch: check the Mode 2 gas chambers — 1 mol CH4 (24 dm³) reacts with 2 mol O2 (48 dm³) to form 1 mol CO2 (24 dm³) and liquid/condensed H2O.',
+      },
+      successObservation: '1 mole of CH4 (24 dm³) reacts with 2 moles of O2 (48 dm³) to yield 1 mole of CO2 (24 dm³ at r.t.p.) and 2 moles of H2O with exact atom conservation!',
     },
     masteryQuestions: [
       {

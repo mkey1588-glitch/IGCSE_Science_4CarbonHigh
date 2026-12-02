@@ -25,5 +25,12 @@ Open **http://localhost:5188/** in your browser.
    - **Eden Terraces Greenhouse** (*Sunlight to Harvest*): Chlorophyll Red/Blue Wavelengths (`B6/P8`) + Haber Equilibrium (`C6`) + Pond Eutrophication Recovery (`B20/C10`).
    - **Helios Tidal & Solar Microgrid** (*Currents of Change*): LDR Potential Divider (`P10`) + Step-Up Grid Transformer $I^2R$ Savings (`P11`) + Green Hydrogen Fuel Cell (`C4`).
    - **Apex Transit & Observatory Ridge** (*Velocity to Cosmos*): Crumple-Zone Impulse (`P3`) + Hydrocarbon Cracking Polymers (`C11`) + Stellar Supernova Nucleosynthesis & Hubble Redshift (`P14/C8`).
-4. **12 Hands-On 3D Virtual Lab Benches & 3D Concept Constellation (`Tab`)**:
-   - Orbit, zoom, and manipulate apparatus parameters in real time while tracking live physical, chemical, and physiological telemetry.
+4. **12 Hands-On Virtual Lab Benches (3D + 2D Classroom Schematic Fallback) & Concept Constellation (`M`)**:
+   - Orbit, zoom, and manipulate apparatus parameters in real time while tracking live physical, chemical, and physiological telemetry, with automatic 2D schematic fallback when WebGL is unavailable.
+
+## Persistence & Mixed-Build Notes
+
+- Learner progress is stored as **independent per-identity operation records** (`localStorage["synapse-veridian-op:<identity>"]` for `exp:<id>`, `quiz:<id>`, `stage:<id>`, `district:<id>`, `synapse:<id>`, `pref:soundMuted`, and `meta:reset`) alongside a compatible rollup snapshot (`localStorage["synapse-veridian-bay-save-v1"]`).
+- Because each confirmed practical, quiz, stage, district, and preference writes to its own independent key and `readDurableFromStorage` deterministically replays all operation records at the active `resetEpoch`, overlapping/interleaved commits across tabs or store instances never overwrite an unrelated confirmed reward on cold reload.
+- Pre-Round-1 `v1` saves (which lacked `rewardLedger`) are automatically normalized and backfilled into per-identity operation records on read/write. Even if an older unpatched `v1` tab remains open during upgrade and overwrites `synapse-veridian-bay-save-v1`, cold reload replays both the `v1` snapshot and all `synapse-veridian-op:*` records without losing rewards or duplicating XP.
+- When storage writes fail or are unavailable, pending operations accumulate safely in memory with a `Save Pending` badge and `Retry Save` / `Export Backup JSON` alert banner. Explicit profile resets advance `resetEpoch` while preserving user audio preferences.
